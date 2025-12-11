@@ -86,7 +86,7 @@ def _parse(output, service='all'):
         return parsed
 
     parsed["status"] = output[0]
-    if output[1] == None or output[1] == "":
+    if output[1] == None or output[1] == "" or parsed["status"] in (666, 667, 668):
         return parsed
 
     if service == "text":

@@ -133,6 +133,7 @@ if sys.version_info[0] < 3:
     open = codecs.open
 
 import requests
+from requests.exceptions import ReadTimeout, ConnectTimeout, Timeout, ConnectionError, RequestException
 import socket 
 import tempfile
 import hashlib
@@ -182,6 +183,7 @@ Translator = os.getenv(
     'TIKA_TRANSLATOR',
     "org.apache.tika.language.translate.Lingo24Translator")
 TikaClientOnly = os.getenv('TIKA_CLIENT_ONLY', False)
+TikaRequestsTimeout = float(os.getenv('TIKA_REQUESTS_TIMEOUT', 120))
 TikaServerClasspath = os.getenv('TIKA_SERVER_CLASSPATH', '')
 TikaStartupSleep = float(os.getenv('TIKA_STARTUP_SLEEP', 5))
 TikaStartupMaxRetry = int(os.getenv('TIKA_STARTUP_MAX_RETRY', 3))
@@ -529,6 +531,7 @@ def callServer(verb, serverEndpoint, service, data, headers, verbose=Verbose, ti
         classpath = TikaServerClasspath
     
     global TikaClientOnly
+    global TikaRequestsTimeout
     if not TikaClientOnly:
         serverEndpoint = checkTikaServer(scheme, serverHost, port, tikaServerJar, classpath, config_path)
 
@@ -546,14 +549,23 @@ def callServer(verb, serverEndpoint, service, data, headers, verbose=Verbose, ti
         encodedData = data.encode('utf-8')
 
     requestOptionsDefault = {
-        'timeout': 60,
+        'timeout': TikaRequestsTimeout,
         'headers': headers,
         'verify': False
     }
     effectiveRequestOptions = requestOptionsDefault.copy()
     effectiveRequestOptions.update(requestOptions)
 
-    resp = verbFn(serviceUrl, encodedData, **effectiveRequestOptions)
+    try:
+        resp = verbFn(serviceUrl, encodedData, **effectiveRequestOptions)
+    except (ReadTimeout, ConnectTimeout, Timeout):
+        return (666, 'Timeout talking to Tika Server')
+    except ConnectionError:
+        return (667, 'ConnectionError talking to Tika Server')
+    except RequestException:
+        return (668, 'Unknown Requests error')
+    except Exception:
+        return (668, 'Unknown Requests error')
 
     if verbose:
         print(sys.stderr, "Request headers: ", headers)
@@ -570,7 +582,7 @@ def callServer(verb, serverEndpoint, service, data, headers, verbose=Verbose, ti
 
 def checkTikaServer(scheme="http", serverHost=ServerHost, port=Port, tikaServerJar=TikaServerJar, classpath=None, config_path=None):
     '''
-    Check that tika-server is running.  If not, download JAR file and start it up.
+    Build the server endpoint string. Fail fast if the server is unavailable instead of starting a local instance.
     :param scheme: e.g. http or https
     :param serverHost:
     :param port:
@@ -583,24 +595,7 @@ def checkTikaServer(scheme="http", serverHost=ServerHost, port=Port, tikaServerJ
     if port is None:
         port = '443' if scheme == 'https' else '80'
 
-    urlp = urlparse(tikaServerJar)
     serverEndpoint = '%s://%s:%s' % (scheme, serverHost, port)
-    jarPath = os.path.join(TikaJarPath, 'tika-server.jar')
-    if 'localhost' in serverEndpoint or '127.0.0.1' in serverEndpoint:
-        alreadyRunning = checkPortIsOpen(serverHost, port)
-
-        if not alreadyRunning:
-            if not os.path.isfile(jarPath) and urlp.scheme != '':
-                getRemoteJar(tikaServerJar, jarPath)
-
-            if not checkJarSig(tikaServerJar, jarPath):
-                os.remove(jarPath)
-                tikaServerJar = getRemoteJar(tikaServerJar, jarPath)
-
-            status = startServer(jarPath, TikaJava, TikaJavaArgs, serverHost, port, classpath, config_path)
-            if not status:
-                log.error("Failed to receive startup confirmation from startServer.")
-                raise RuntimeError("Unable to start Tika server.")
     return serverEndpoint
 
 def checkJarSig(tikaServerJar, jarPath):
@@ -910,4 +905,3 @@ if __name__ == '__main__':
     else:
         out.write(resp)
     out.write('\n')
-

@@ -70,6 +70,10 @@ def _parse(tarOutput):
     elif tarOutput[1] is None or tarOutput[1] == b"":
         return parsed
 
+    parsed["status"] = tarOutput[0]
+    if parsed["status"] in (666, 667, 668):
+        return parsed
+
     with tarfile.open(fileobj=BytesIO(tarOutput[1])) as tarFile:
         # get the member names
         memberNames = list(tarFile.getnames())
